@@ -2,242 +2,252 @@
 
 *An architecture decision from my experience modernizing an enterprise ERP.*
 
-## 1. The Problem Wasn't the Monolith
+## The Problem Wasn't the Monolith
 
-While leading the development of an internal ERP for an engineering consultancy, I encountered a problem that became increasingly difficult to ignore: **our codebase was growing faster than our ability to safely change it.**
+While leading the development of an internal ERP for an engineering consultancy, I faced a problem familiar to many engineering teams: **the system was becoming increasingly difficult to change safely.**
 
-Our business operated across multiple contracts, each with different requirements, approval workflows, and employee policies.
+Our business operated across multiple contracts, each with its own rules, policies, and requirements. As new features were introduced, business logic became more interconnected.
 
-As new features were introduced, business logic became increasingly interconnected. A change in one module could unexpectedly affect functionality elsewhere.
+Over time, even relatively small changes could require considerable debugging because of tight coupling between different parts of the application.
 
-Sometimes these regressions weren't discovered immediately. They could surface much later, making debugging more difficult because the original change was no longer obvious.
+Sometimes changes would introduce regressions that weren't immediately noticeable. By the time an issue surfaced, tracing it back to its original cause could be difficult.
 
-At the same time, the company wanted to minimize development and infrastructure costs while preserving the possibility of eventually offering the software as a SaaS product.
+We needed to improve maintainability without interrupting ongoing development or significantly increasing operational costs.
 
-We faced an architectural decision:
+At the same time, the business wanted to minimize its initial investment while preserving the possibility of eventually offering the software as a SaaS product.
 
-**Should we break the application into microservices or improve the architecture of the existing monolith?**
+This created an important architectural decision:
 
-## 2. A Real Example: Contract Rules and Hidden Dependencies
+**Should we decompose the system into microservices, or improve the internal architecture of the existing monolith?**
 
-One of the clearest examples of our architectural problems came from the Contracts module.
+## A Real Example: Contract Rules and Hidden Dependencies
 
-In our ERP, a contract wasn't simply a document or an employment agreement. It represented a business context with its own rules.
+One of the clearest examples of our growing architectural complexity came from the Contracts module.
 
-Administrators could configure contract types and their associated policies. Employees were then assigned to contracts, and the application applied the relevant rules to them.
+In our ERP, contracts were more than employment agreements. Each contract represented a business context with its own rules and policies.
 
-Those rules influenced multiple areas of the system.
+Administrators could configure contract types and their associated rules. When an employee was assigned to a contract, the application applied the relevant policies across different business operations.
+
+This created dependencies between several modules.
 
 ### Employee Information
 
-The employee's assigned contract affected how the application handled employee-related information and behavior.
+The Employee Information module assigned employees to their respective contracts.
+
+An employee's contract determined certain rules and behavior applied throughout the application.
 
 ### Leave Management
 
-Contract-specific rules influenced leave entitlement and balance calculations.
+Leave entitlements and balance calculations depended on contract-specific rules.
 
-Changing contract logic could therefore have consequences for employee leave management.
+This meant that changes to contract-related logic could affect how leave balances were calculated for employees assigned to those contracts.
 
 ### Document Generation
 
-The application used Gotenberg to generate documents, with document behavior depending partly on which company employed the individual.
+We used Gotenberg for document generation, with document-related behavior depending partly on the company employing the individual.
 
-This introduced another dependency on employee and organizational information.
+This introduced another relationship between organizational information, employee data, and document generation.
 
-### The Hidden Cost of Coupling
+### The Problem: Changes Had Unexpected Consequences
 
-From a business perspective, these relationships were legitimate. Leave Management needed contract information to apply the correct policies.
+These dependencies made sense from a business perspective. The application needed contract information to apply the correct policies.
 
-The problem was how difficult it became to understand the consequences of changing shared logic.
+However, the implementation had become highly coupled.
 
-A modification in the Contracts module could affect employee information, leave calculations, or generated documents.
+A change in contract-related code could unexpectedly affect employee information, leave calculations, or generated documents.
 
-The application was becoming harder to reason about because developers needed to understand increasingly large portions of the codebase before safely modifying individual features.
+The difficult part wasn't always implementing the change itself. It was understanding everything else that might be affected.
 
-The problem wasn't that modules communicated with one another.
+Some problems weren't discovered until much later, making the debugging process more expensive and complicated.
 
-**The problem was that their dependencies and responsibilities weren't sufficiently clear, making the impact of changes difficult to predict.**
+As the codebase grew, developers needed to understand increasingly large parts of the application before confidently modifying individual features.
 
-## 3. Understanding the Actual Requirements
+**The problem wasn't that the modules depended on one another. The problem was that the impact of those dependencies was difficult to predict and control.**
 
-Before deciding on an architectural direction, I considered the problems we actually needed to solve.
+This experience strongly influenced my architectural decision.
+
+## Understanding the Actual Requirements
+
+Before choosing an architectural approach, I considered our constraints.
 
 | Consideration | Our situation |
 |---|---|
-| Application | Internal enterprise ERP |
 | Users | Approximately 1,000 employees |
-| Workload | Not particularly write-heavy |
-| Main problem | Tight coupling and maintenance complexity |
-| Business requirements | Frequently changing, with contract-specific rules |
-| Budget | Minimize operational and infrastructure costs |
-| Team | Growing engineering team with different experience levels |
+| Workload | Internal ERP, not a particularly write-heavy system |
+| Primary difficulty | Tight coupling, regressions, and increasing maintenance costs |
+| Business complexity | Contract-specific rules and frequently changing requirements |
+| Budget | Minimize infrastructure and operational expenses |
+| Engineering team | Growing team with varying levels of experience |
 | Future direction | Potential evolution into a SaaS product |
+| Delivery requirements | Continue shipping features while improving the codebase |
 
-Our main challenge was not handling extremely high throughput or scaling independent services.
+The important observation was that **our biggest bottleneck was development complexity, not distributed-system scalability**.
 
-It was improving maintainability while continuing to deliver business functionality.
+Introducing additional infrastructure wouldn't necessarily make our existing code easier to understand.
 
-That distinction shaped my decision.
+We needed to address the internal structure of the application first.
 
-## 4. Why I Didn't Choose Microservices
+## Why I Didn't Choose Microservices
 
-Microservices can provide valuable benefits, including:
+Microservices would have allowed us to deploy and potentially scale application components independently.
 
-- Independent service deployment.
-- Independent scaling of components.
-- Clear ownership across autonomous engineering teams.
-- Isolation of some operational failures.
-- Flexibility in technology selection where justified.
+They can be valuable when different parts of a system have significantly different scaling requirements, when teams need independent deployment cycles, or when stronger service-level isolation is justified.
 
-However, these benefits come with additional complexity.
+However, those benefits come with additional responsibilities.
 
-We would need to manage inter-service communication, distributed data consistency, network failures, service observability, and more complex deployments.
+We would have needed to consider:
 
-We also needed to consider the additional engineering effort required to maintain distributed infrastructure.
+- Inter-service communication and network failures.
+- Distributed data consistency and transactions.
+- Deployment coordination and service contracts.
+- More complex logging, monitoring, and observability.
+- Additional infrastructure and operational overhead.
+- Increased engineering effort to maintain a distributed system.
 
-For a relatively small internal ERP, that cost was difficult to justify.
+Our ERP wasn't experiencing the kind of workload that required independently scaling multiple services.
 
-More importantly, **moving tightly coupled code into separate deployable services would not automatically eliminate the coupling.**
+More importantly, splitting an application into independently deployed services doesn't automatically eliminate tight coupling.
 
-If service boundaries were poorly designed, we could end up with the same architectural problems, now distributed across network calls.
+Poorly defined service boundaries can reproduce the same problems across network calls.
 
-Our system didn't require that complexity at this stage.
+For our situation, I couldn't justify introducing that operational complexity just to organize the code.
 
-We needed clearer responsibilities, more manageable dependencies, and safer ways to modify existing functionality.
+**We didn't need multiple independently deployed applications. We needed better boundaries inside the application we already had.**
 
-## 5. The Decision: Move Toward a Modular Monolith
+## The Decision: Move Toward a Modular Monolith
 
-Instead of rewriting the application as microservices, I led an incremental refactoring effort to improve modularity within the existing Django application.
+Rather than rewriting the application, I led an incremental refactoring effort.
 
-Our approach focused on three areas.
+We focused on separating responsibilities and making business logic easier to locate, understand, test, and modify.
 
-### 5.1 Separating Business Logic from Views
+### 1. Extracting Business Logic from Views
 
-We progressively extracted business operations from Django views into dedicated service modules.
+We progressively moved business operations into dedicated service modules.
 
-The goal was to reduce the amount of responsibility handled directly by views and make business workflows easier to identify and maintain.
+The intention was to reduce the responsibilities handled directly by Django views and make business workflows easier to maintain.
 
-This also gave developers more focused locations for modifying business operations.
+Instead of having request handling and business operations mixed together, we worked toward clearer separation of concerns.
 
-### 5.2 Organizing Database Queries with Selectors
+This made it easier for developers to locate the code responsible for particular business operations.
+
+### 2. Organizing Database Queries
 
 We introduced selectors to organize database retrieval logic.
 
-This helped developers locate queries, reduce repeated query logic, and identify opportunities for performance optimization.
+This made it easier to identify frequently used queries, address query-related problems, and optimize database access.
 
-It also made database-related changes easier to review.
+It also reduced the need to search through unrelated application code when investigating a database query.
 
-However, extracting queries into selectors doesn't automatically enforce module independence. Clear interfaces and dependency rules are still necessary to establish stronger architectural boundaries.
+However, separating queries into selectors doesn't automatically guarantee independent modules. Clear ownership and controlled dependencies are still necessary.
 
-### 5.3 Refactoring Incrementally
+### 3. Refactoring Incrementally
 
-We didn't attempt to rewrite the application in one release.
+We didn't attempt to redesign the entire application in one release.
 
-Instead, we identified areas that needed improvement and refactored them in smaller steps.
+Instead, we approached refactoring in smaller steps, preserving existing behavior and running tests as we moved code.
 
-The process involved:
+This was especially important because the application already supported operational business processes.
 
-1. Identifying problematic dependencies and responsibilities.
-2. Breaking refactoring work into manageable tasks.
-3. Introducing clearer abstractions where appropriate.
-4. Moving code incrementally.
-5. Running tests to check existing behavior.
-6. Reviewing changes before continuing.
+A large rewrite would have introduced considerable risk while development requirements continued to change.
 
-This approach reduced the risk of making large structural changes to a system already supporting business operations.
+Incremental refactoring allowed us to improve the codebase without requiring an immediate replacement of the existing architecture.
 
-## 6. The Human Side of Architecture
+### 4. Developing the Team Alongside the Architecture
 
-One challenge I learned from this experience is that architecture isn't only about the codebase.
+One challenge was making sure developers understood why we were introducing these changes.
 
-It's also about the engineering team's ability to understand and maintain it.
+I started by introducing SOLID principles, separation of concerns, and design patterns, then assigned smaller refactoring tasks.
 
-While leading the team, I introduced concepts such as SOLID principles, design patterns, separation of concerns, and incremental refactoring.
+As engineers became more comfortable with these concepts, they took responsibility for larger modules.
 
-Rather than immediately assigning large architectural changes, I started with smaller tasks.
+We reviewed code together and discussed architectural decisions as part of the development process.
 
-As engineers became more comfortable with the concepts, I gradually gave them responsibility for refactoring larger modules.
+This allowed us to improve code organization while helping the team become more confident in making architectural decisions independently.
 
-I wanted developers to understand not only how to organize code, but why particular responsibilities should be separated.
+**Architecture isn't only about organizing code. It's also about building a team that understands and maintains the design.**
 
-**An architecture that only one engineer understands eventually becomes another maintenance problem.**
+## What I Learned
 
-## 7. What Improved, and What Still Needed Work
+### 1. Microservices Are Not a Solution to Spaghetti Code
 
-The refactoring effort helped us organize business operations and database queries more clearly.
+Moving tightly coupled code into separate services doesn't automatically produce a maintainable architecture.
 
-It also created opportunities to address inefficient queries and reduce unnecessary work.
+Without clear ownership and well-defined boundaries, complexity can simply move from function calls to network communication.
 
-For example, in the ERP, I later reduced repeated authorization queries per request from 11 to 5, approximately a 55% reduction, without changing authorization behavior.
+Microservices introduce additional failure modes that a monolith doesn't necessarily have.
 
-However, I wouldn't claim that moving logic into services and selectors completely solved coupling.
+I learned to address the underlying architectural problem before considering distributed deployment.
 
-A modular monolith requires more than well-organized files.
+### 2. Not All Coupling Is Bad
 
-It needs clear module ownership, controlled dependencies, and stable interfaces between business capabilities.
+The relationship between our Contracts and Leave Management modules taught me an important lesson.
 
-Those are architectural concerns that continue to matter as the application evolves.
+Leave calculations legitimately depend on contract-specific business rules.
 
-## 8. What I Would Do Differently Today
+That dependency exists because of the business domain.
 
-Looking back, there are several improvements I would prioritize.
+The goal isn't to eliminate every dependency. It's to reduce unnecessary implementation coupling and make interactions between modules easier to understand and maintain.
 
-### Explicit Module Contracts
+### 3. A Modular Monolith Still Requires Discipline
 
-I would define which interfaces other modules are allowed to depend on, rather than relying solely on folder organization.
+Separating code into services and selectors improves organization, but file structure alone doesn't guarantee architectural independence.
 
-For example, Leave Management legitimately needs contract-related information, but that dependency should be expressed through a deliberate interface rather than unnecessary knowledge of the Contracts module's internal implementation.
+Module ownership, dependency direction, public interfaces, and clearly defined responsibilities are equally important.
 
-### Architecture Decision Records
+A modular monolith can still become tightly coupled if developers bypass intended boundaries.
 
-I would document major decisions, including the alternatives considered and the reasons behind the selected approach.
+### 4. Architecture Must Reflect Business Constraints
 
-This would help future engineers understand why the architecture evolved as it did.
+A technically sophisticated design isn't necessarily the most appropriate one.
 
-### Automated Architecture Checks
+Infrastructure cost, team capabilities, maintenance responsibilities, and current workload all matter.
 
-Where practical, I would introduce tests or architectural tooling to detect forbidden dependencies.
+For our system, the cost of introducing distributed services outweighed the benefits we expected at that stage.
 
-This would help prevent architectural boundaries from gradually deteriorating as new requirements are introduced.
+### 5. Refactoring Is Also a Leadership Challenge
 
-### More Systematic Maintainability Metrics
+Changing architecture requires changing how people develop software.
 
-I would also establish clearer ways to assess whether the refactoring was reducing maintenance difficulty, such as regression frequency, module dependencies, and time spent diagnosing changes.
+Teaching the team why boundaries matter was just as important as writing the refactored code.
 
-These are improvements I would consider based on what I learned, rather than features I'm claiming were already implemented.
+Introducing architectural concepts gradually and allowing developers to build confidence through practical tasks made the transition more manageable.
 
-## 9. When Would I Consider Microservices?
+### 6. Future Scalability Doesn't Require Premature Distribution
 
-I don't believe microservices are inherently better or worse than a modular monolith.
+A monolith can support significant workloads and can be horizontally scaled when designed appropriately.
 
-They solve different problems and introduce different trade-offs.
+If independent scaling, deployment ownership, or operational requirements eventually justify service extraction, the application can be reassessed using evidence from production.
 
-I would reconsider service extraction if we encountered requirements such as:
+Choosing a monolith today doesn't mean rejecting microservices permanently.
 
-- Components requiring significantly different scaling characteristics.
-- Multiple autonomous teams needing independent release cycles.
-- Strong operational isolation requirements.
-- Service boundaries that have become sufficiently stable and well understood.
-- A clear business benefit that justifies distributed-system complexity.
+It means selecting the appropriate architecture for the current stage of the system.
 
-Even then, I would prefer extracting services incrementally, supported by production evidence, rather than committing to a complete rewrite.
+## What I Would Do Differently Today
 
-## 10. Final Lessons
+Looking back, I would place even more emphasis on explicitly documenting module boundaries and permitted dependencies.
 
-This experience reinforced several principles that influence how I approach software architecture.
+For example, when Leave Management requires contract information, I would prefer a clearly defined interface that exposes the required business information without unnecessarily exposing internal implementation details.
 
-**First, architecture should solve demonstrated problems.** Choosing a technology because it is popular doesn't guarantee that it addresses the system's actual limitations.
+I would also introduce Architecture Decision Records (ADRs) to document the context, alternatives, and trade-offs behind significant decisions.
 
-**Second, modularity and distribution are different concepts.** An application can be modular without being distributed, and a distributed application can still be tightly coupled.
+Another improvement would be automated architecture checks where practical, so that architectural principles aren't enforced solely through code review.
 
-**Third, not all coupling can or should be eliminated.** Business capabilities have legitimate dependencies. The objective is to make those dependencies explicit, understandable, and manageable.
+Finally, I would establish more systematic maintainability measurements, such as regression frequency, dependency complexity, and debugging effort, to evaluate whether the refactoring was achieving its objectives.
 
-**Finally, architecture is a continuous process.** Business requirements evolve, engineering teams grow, and the choices that made sense at one stage may need to be reconsidered later.
+These are areas I continue to explore as I develop my architecture and engineering leadership skills.
 
-For our situation, moving toward a modular monolith was a pragmatic decision that addressed our immediate challenges without introducing unnecessary infrastructure and operational complexity.
+## Final Thoughts
 
-> The best architecture is not necessarily the most sophisticated one. It's the one that solves the right problems while keeping the system understandable, reliable, and maintainable.
+My biggest lesson from this experience was that architectural maturity isn't measured by the number of services an application has.
+
+It's measured by how effectively the architecture supports business requirements, engineering productivity, reliability, and long-term maintainability.
+
+Our biggest problem wasn't insufficient distribution. It was the difficulty of understanding and safely changing interconnected business logic.
+
+Moving toward a modular monolith helped us approach that problem incrementally, without introducing operational complexity we couldn't justify.
+
+**The right architecture was not the most distributed one. It was the one that addressed our actual problems without introducing unnecessary complexity.**
 
 ---
 
-*This article reflects my professional experience and architectural lessons. Project details have been generalized to avoid disclosing confidential information.*
+*This case study is based on professional experience. Implementation details are generalized to avoid disclosing proprietary information.*
